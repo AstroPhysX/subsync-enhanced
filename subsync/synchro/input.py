@@ -112,7 +112,7 @@ class InputFile(object):
         stream = self.streams[no]
         self.no = no
         self.type = stream.type
-        self.lang = stream.lang
+        self.lang = languages.get(stream.lang.lower()).code3 if stream.lang else None
 
         if not self.lang or self.lang.lower() == 'und':
             self.lang = getLangFromPath(self.path)
@@ -243,3 +243,28 @@ def getLangFromPath(path):
 
     if size == 2 or size == 3:
         return languages.get(name[-size:].lower()).code3
+
+
+class LinkedRef(RefFile):
+    """Deferred reference to a particular output object, never its predicted file."""
+    def __init__(self, sub, ref, out):
+        super().__init__()
+        self.sourceSub = sub
+        self.sourceOutput = out
+        self.path = out.getPath(sub, ref)
+        self.no = 0
+        self.type = self.filetype = "subtitle/text"
+        self.lang = sub.lang
+        self.enc = out.enc
+
+    def resolve(self):
+        path = getattr(self.sourceOutput, "linkedSavedPath", None)
+        if not path:
+            raise Error("Blocked: source task did not save an output")
+        ref = RefFile(path, lang=self.lang, enc=self.enc)
+        if ref.no is None:
+            raise Error("Linked output has no subtitle stream")
+        return ref
+
+    def serialize(self):
+        raise Error("Linked tasks cannot be exported yet")

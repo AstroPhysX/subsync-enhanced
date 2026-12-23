@@ -1,5 +1,6 @@
 from .drop import DropExternal, DropInternal
-from .inputcell import InputEditCell, InputSyncCell
+from subsync.synchro.input import LinkedRef
+from .inputcell import InputEditCell, InputSyncCell, DropPlaceholderItem
 from .outputcell import OutputEditCell, OutputSyncCell
 from subsync.synchro import SyncTask, RefFile, SubFile, ChannelsMap
 from subsync.gui import busydlg
@@ -31,6 +32,7 @@ class BatchList(ulc.UltimateListCtrl):
 
         self.SetBackgroundColour(wx.SystemSettings.GetColour(wx.SYS_COLOUR_WINDOW))
         self.rowHeightSet = False
+        self.linkEditable = True
 
         self.picked = None
 
@@ -97,6 +99,7 @@ class BatchList(ulc.UltimateListCtrl):
 
     @update_lock
     def setMode(self, syncMode):
+        self.linkEditable = not syncMode
         dropTarget = None
         if not syncMode:
             dropTarget = DropExternal(self)
@@ -132,6 +135,16 @@ class BatchList(ulc.UltimateListCtrl):
         for task in tasks:
             row = self.GetItemCount()
             self.insertRow(row, sub=task.sub, ref=task.ref, out=task.out)
+
+    def appendSyncTasks(self, tasks):
+        for task in tasks:
+            row = self.GetItemCount()
+            item = ulc.UltimateListItem()
+            item.SetId(row)
+            item.SetWindow(InputSyncCell(self, task.sub), expand=True)
+            self.InsertItem(item)
+            self.SetItemWindow(row, 1, InputSyncCell(self, task.ref), expand=True)
+            self.SetItemWindow(row, 2, OutputSyncCell(self, task.out, task.sub, task.ref), expand=True)
 
     def getTasks(self):
         tasks = []
@@ -464,8 +477,107 @@ class BatchList(ulc.UltimateListCtrl):
             out = self.GetItemWindow(row, 2)
             out.setState(sub and sub.item, ref and ref.item)
 
+    def beginOutputDrag(self, cell):
+        coords = self.getCellCoords(cell)
+        logger.info("Internal output drag started: %s", coords)
+        peer = getattr(self, "linkedPending", None)
+        if peer is not None and not isinstance(cell, OutputEditCell) and not peer.IsShownOnScreen():
+            opener = getattr(self, "openLinkedPending", None)
+            if opener:
+                opener()
+
+    def outputDropDestination(self, cell, point):
+        coords = self.getCellCoords(cell)
+        if not coords:
+            return None
+        targets = [self] if isinstance(cell, OutputEditCell) else []
+        peer = getattr(self, "linkedPending", None)
+        if peer is not None and peer.IsShownOnScreen():
+            targets.append(peer)
+        for target in targets:
+            if not target.linkEditable or not target.GetScreenRect().Contains(point):
+                continue
+            bottom = target.GetScreenRect().y + 24
+            for row in range(target.GetItemCount()):
+                dest = target.GetItemWindow(row, 1)
+                if not isinstance(dest, InputEditCell) or not dest.IsShownOnScreen():
+                    continue
+                rect = dest.GetScreenRect()
+                bottom = max(bottom, rect.GetBottom())
+                if rect.Contains(point):
+                    if target is self and row <= coords[0]:
+                        return None
+                    return target, row
+            local = target.ScreenToClient(point)
+            if point.y > bottom and target.getInputCol(local[0]) == 1:
+                preview = getattr(self, '_outputDropPreview', None)
+                if preview is not None and preview[0] is target and preview[4]:
+                    return target, preview[1]
+                return target, target.GetItemCount()
+        return None
+
+    def showOutputDropPreview(self, cell, point):
+        destination = self.outputDropDestination(cell, point)
+        preview = getattr(self, '_outputDropPreview', None)
+        if preview is not None and destination == preview[:2]:
+            return
+        self.clearOutputDropPreview()
+        if destination is None:
+            return
+        target, row = destination
+        placeholder = DropPlaceholderItem()
+        if row == target.GetItemCount():
+            self._outputDropPreview = (target, row, None, False, True, placeholder)
+            target.insertRow(row, ref=placeholder, select=True)
+        else:
+            dest = target.GetItemWindow(row, 1)
+            self._outputDropPreview = (target, row, dest.item, dest.selected, False, placeholder)
+            dest.setState(placeholder, selected=True)
+
+    def clearOutputDropPreview(self):
+        preview = getattr(self, '_outputDropPreview', None)
+        self._outputDropPreview = None
+        if preview is None:
+            return
+        target, row, item, selected, appended, placeholder = preview
+        if row >= target.GetItemCount():
+            return
+        dest = target.GetItemWindow(row, 1)
+        if dest.item is not placeholder:
+            return
+        with updateLocker(target):
+            if appended:
+                target.removeRow(row)
+            else:
+                dest.setState(item, selected=selected)
+
+    def finishOutputDrag(self, cell, point):
+        # Resolve against the visible preview before removing its temporary row.
+        try:
+            destination = self.outputDropDestination(cell, point)
+        finally:
+            self.clearOutputDropPreview()
+        coords = self.getCellCoords(cell)
+        if not coords or destination is None:
+            logger.info("Internal output drag rejected: no editable reference at %s", point)
+            return
+        sourceRow = coords[0]
+        target, row = destination
+        sub, ref, out = [self.GetItemWindow(sourceRow, c).item for c in range(3)]
+        if sub is None or ref is None or out is None:
+            return
+        link = LinkedRef(sub, ref, out)
+        if row == target.GetItemCount():
+            target.insertRow(row, ref=link)
+        else:
+            target.replaceItem(row, 1, link)
+        target.updateOutputs()
+        logger.info("Linked output row %s to reference row %s", sourceRow + 1, row + 1)
+
     def dragSelection(self, src=None):
-        paths = [ cell.item.path for cell in self.iterSelected(0, 1) ]
+        if any(isinstance(c.item, LinkedRef) for c in self.iterSelected(0, 1)):
+            return
+        paths = [ cell.item.path for cell in self.iterSelected(0, 1) if cell.isFile() ]
         if paths:
             coords = self.getCellCoords(src)
             row = coords and coords[0]
@@ -572,6 +684,8 @@ class BatchList(ulc.UltimateListCtrl):
     @error_dlg
     @update_lock
     def onMenuAutoSortClick(self, event, cell=None):
+        if any(isinstance(c.item, LinkedRef) for c in self.iterSelected(0, 1)):
+            return
         subs = []
         refs = []
 
@@ -605,6 +719,8 @@ class BatchList(ulc.UltimateListCtrl):
         self.clearSelection((col + 1) % 2, 2)
 
         items = [ c.item for c in cells ]
+        if any(isinstance(item, LinkedRef) for item in items):
+            return
         dlg = StreamSelectionWin(self, items, cell.item.types)
         if dlg.ShowModal() == wx.ID_OK:
             with updateLocker(self):

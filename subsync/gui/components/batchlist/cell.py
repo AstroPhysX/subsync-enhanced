@@ -6,6 +6,8 @@ class BaseCell(subsync.gui.layout.batchlistitem.BatchListItem):
     def __init__(self, parent):
         super().__init__(parent)
         self.parent = parent
+        iconItem = self.GetSizer().GetItem(self.m_bitmapIcon)
+        iconItem.SetFlag(iconItem.GetFlag() & ~wx.ALIGN_CENTER_VERTICAL)
         self.selected = None
         self.visible = False
 

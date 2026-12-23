@@ -4,6 +4,7 @@ import time
 import threading
 from subsync.settings import settings
 from subsync.error import Error
+from subsync.synchro.input import LinkedRef
 
 import logging
 logger = logging.getLogger(__name__)
@@ -93,6 +94,8 @@ class SyncController(object):
         - error - exception instance.
         """
         self._onJobStart = kw.get('onJobStart', getattr(listener, 'onJobStart', lambda task: None))
+        self._onJobPhase = getattr(listener, "onJobPhase", lambda task, phase, elapsed: None)
+        self._onJobAction = getattr(listener, "onJobAction", lambda task, action: None)
         self._onJobInit = kw.get('onJobInit', getattr(listener, 'onJobInit', lambda task: None))
         self._onJobEnd = kw.get('onJobEnd', getattr(listener, 'onJobEnd', lambda task, status, result: None))
         self._onJobUpdate = kw.get('onJobUpdate', getattr(listener, 'onJobUpdate', lambda task, status: None))
@@ -104,6 +107,12 @@ class SyncController(object):
         self._semaphore = threading.Semaphore()
         self._sync = None
         self._terminated = False
+        self._actionLock = threading.Lock()
+        self._activeTask = None
+        self._action = None
+        self._acceptAction = False
+        self._queueLock = threading.Lock()
+        self._queue = None
 
     def configure(self, **kw):
         """Override default synchronization options.
@@ -178,9 +187,15 @@ class SyncController(object):
 
         self._terminated = False
         if isinstance(tasks, Iterable):
+            tasks = list(tasks)
             for task in tasks:
                 self.validateTask(task, interactive=interactive)
 
+            for task in tasks:
+                if task.out:
+                    task.out.linkedSavedPath = None
+                    task.out.linkedSkipped = False
+            self._queue = tasks
             self._thread = threading.Thread(
                     target=self._run,
                     args=(tasks, timeout, interactive),
@@ -192,6 +207,15 @@ class SyncController(object):
                     args=(tasks, timeout, interactive),
                     name='Synchronizer')
         self._thread.start()
+
+    def finishCurrent(self, task, save=False):
+        """Request an action for this exact task, never its successor."""
+        with self._actionLock:
+            if self._terminated or self._activeTask is not task or not self._acceptAction or self._action:
+                return False
+            self._action = 'save' if save else 'skip'
+            self._semaphore.release()
+            return True
 
     def terminate(self):
         """Terminate running synchronization.
@@ -310,80 +334,137 @@ class SyncController(object):
         if not interactive:
             out.validateOutputPattern()
 
+    def appendTasks(self, tasks, installRows):
+        """Append validated tasks while the batch still accepts work."""
+        for task in tasks:
+            self.validateTask(task)
+        with self._queueLock:
+            if self._queue is None or self._terminated:
+                return False
+            for task in tasks:
+                if task.out:
+                    task.out.linkedSavedPath = None
+                    task.out.linkedSkipped = False
+            installRows()
+            self._queue.extend(tasks)
+            return True
+
     def _run(self, tasks, timeout, interactive):
         try:
-            for no, task in enumerate(tasks):
-                if not self._terminated:
-                    logger.info('running task %i/%i: %r', no, len(tasks), task)
-                    self._runTask(task, timeout, interactive)
-                else:
-                    break
+            no = 0
+            while True:
+                with self._queueLock:
+                    if self._terminated or no >= len(tasks):
+                        self._queue = None
+                        break
+                    task = tasks[no]
+                logger.info('running task %i/%i: %r', no, len(tasks), task)
+                self._runTask(task, timeout, interactive)
+                no += 1
 
         except Exception as err:
             logger.warning('%r', err, exc_info=True)
             self._onError(None, 'core', err)
 
         finally:
+            with self._queueLock:
+                self._queue = None
             logger.info('synchronization finished')
             self._onFinish(self._terminated)
 
     def _runTask(self, task, timeout, interactive):
+        originalRef = task.ref
+        sync = None
+        status = None
+        path = None
+        succeeded = False
+        action = None
+        failed = False
+        phaseTime = time.monotonic()
+
+        def phase(name):
+            nonlocal phaseTime
+            now = time.monotonic()
+            logger.info('task phase %s (previous phase %.3fs)', name, now - phaseTime)
+            self._onJobPhase(task, name, now - phaseTime)
+            phaseTime = now
+
+        with self._actionLock:
+            self._activeTask = task
+            self._action = None
+            self._acceptAction = not interactive
         try:
             from .synchronizer import Synchronizer
             self._onJobStart(task)
+            phase('initializing')
+            if isinstance(task.ref, LinkedRef):
+                if getattr(task.ref.sourceOutput, 'linkedSkipped', False):
+                    with self._actionLock:
+                        self._action = 'skip'
+                    task.dependencySkipped = True
+                    logger.info('Skipping task because its source was skipped: %r', task)
+                    return
+                task.ref = task.ref.resolve()
+                if task.ref.path == task.sub.path and task.ref.no == task.sub.no:
+                    raise Error("Linked reference is the input subtitle itself")
             self._sync = sync = Synchronizer(task.sub, task.ref)
             sync.onUpdate = self._semaphore.release
             sync.onError = lambda src, err: self._onError(task, src, err)
-
-            sync.init(self._options, runCb=lambda: not self._terminated)
-            if not self._terminated:
+            sync.init(self._options, runCb=lambda: not self._terminated and self._action != 'skip')
+            if not self._terminated and self._action != 'skip':
                 sync.start()
-
-            self._onJobInit(task)
-
-            status = sync.getStatus()
-            minEffort = self._options.get('minEffort', 1.0)
-            if timeout is not None:
-                lastTime = time.monotonic() - timeout
-
-            while not self._terminated and sync.isRunning() \
-                    and (interactive or minEffort >= 1.0 or status.effort < minEffort):
-                self._semaphore.acquire(timeout=timeout)
+                self._onJobInit(task)
+                phase('synchronizing')
                 status = sync.getStatus()
-
-                if timeout is not None:
-                    now = time.monotonic()
-                    if now - lastTime >= timeout:
-                        lastTime = now
+                minEffort = self._options.get('minEffort', 1.0)
+                lastTime = time.monotonic() - (timeout or 0)
+                while not self._terminated and not self._action and sync.isRunning() \
+                        and (interactive or minEffort >= 1.0 or status.effort < minEffort):
+                    self._semaphore.acquire(timeout=timeout)
+                    status = sync.getStatus()
+                    if timeout is not None and time.monotonic() - lastTime >= timeout:
+                        lastTime = time.monotonic()
                         self._onJobUpdate(task, status)
-
         except Exception as err:
-            logger.warning('%r', err, exc_info=True)
-            self._onError(task, 'core', err)
-
-        try:
-            sync.stop(force=True)
-            status = sync.getStatus()
-            logger.info('result: %r', status)
-            succeeded = not self._terminated and status and status.correlated
-            path = None
-
-            if not interactive and succeeded and task.out:
-                try:
-                    path = self.saveSynchronizedSubtitles(task=task)
-
-                except Exception as err:
-                    logger.warning('subtitle save failed: %r', err, exc_info=True)
-                    self._onError(task, 'core', err)
-                    succeeded = False
-
-            res = SyncJobResult(succeeded, self._terminated, path)
-            self._onJobEnd(task, status, res)
-
-        except Exception as err:
-            logger.warning('%r', err, exc_info=True)
-            self._onError(task, 'core', err)
-
+            failed = True
+            if self._action != 'skip' and not self._terminated:
+                logger.warning('%r', err, exc_info=True)
+                self._onError(task, 'core', err)
         finally:
-            sync.destroy()
-            logger.info('task finished %r', task)
+            with self._actionLock:
+                self._acceptAction = False
+                action = self._action
+            try:
+                if sync is not None:
+                    phase('stopping')
+                    sync.stop(force=True)
+                    status = sync.getStatus()
+                    succeeded = bool(not failed and not self._terminated and action != 'skip' and status and status.correlated)
+                    if not interactive and succeeded and task.out:
+                        phase('saving')
+                        if not self._terminated:
+                            path = self.saveSynchronizedSubtitles(task=task)
+                        else:
+                            succeeded = False
+            except Exception as err:
+                succeeded = False
+                if action != 'skip' and not self._terminated:
+                    logger.warning('%r', err, exc_info=True)
+                    self._onError(task, 'core', err)
+            finally:
+                if task.out:
+                    task.out.linkedSavedPath = path if succeeded else None
+                    task.out.linkedSkipped = action == "skip"
+                if isinstance(originalRef, LinkedRef) and task.ref is originalRef:
+                    task.linkBlocked = True
+                self._onJobAction(task, action)
+                self._onJobEnd(task, status, SyncJobResult(succeeded, self._terminated, path))
+                try:
+                    if sync is not None:
+                        phase('cleanup')
+                        sync.destroy()
+                finally:
+                    phase('finished')
+                    with self._actionLock:
+                        self._activeTask = None
+                    logger.info('task finished %r', task)

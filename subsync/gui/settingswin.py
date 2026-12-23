@@ -44,6 +44,8 @@ class SettingsWin(subsync.gui.layout.settingswin.SettingsWin):
 
         for field, key, val in self.settingsFieldsGen():
             if val != None:
+                if isinstance(field, wx.SpinCtrl):
+                    val = int(val)
                 field.SetValue(val)
 
         self.m_appendLangCode2.SetValue(settings.appendLangCode == 2)
@@ -55,7 +57,7 @@ class SettingsWin(subsync.gui.layout.settingswin.SettingsWin):
 
         logLevel = self.settings.logLevel / 10
         if logLevel >= 0 and logLevel < self.m_choiceLogLevel.GetCount():
-            self.m_choiceLogLevel.SetSelection(logLevel)
+            self.m_choiceLogLevel.SetSelection(int(logLevel))
 
         logFile = self.settings.logFile
         self.m_checkLogToFile.SetValue(logFile != None)

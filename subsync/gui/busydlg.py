@@ -23,7 +23,7 @@ class BusyDlg(wx.Dialog):
         bgColor = wx.SystemSettings.GetColour(wx.SYS_COLOUR_HIGHLIGHT)
 
         for win in [panel, text]:
-            win.SetCursor(wx.HOURGLASS_CURSOR)
+            win.SetCursor(wx.Cursor(wx.CURSOR_WAIT))
             win.SetForegroundColour(fgColor)
             win.SetBackgroundColour(bgColor)
 
@@ -58,7 +58,7 @@ class BusyDlg(wx.Dialog):
         self.condCb = condCb
         self.timer = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, self.checkCond, self.timer)
-        self.timer.Start(checkInterval * 1000)
+        self.timer.Start(max(1, int(checkInterval * 1000)))
         return self.ShowModal()
 
     def checkCond(self, event):

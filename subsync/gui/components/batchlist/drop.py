@@ -1,8 +1,11 @@
-from .inputcell import DropPlaceholderItem
+from .inputcell import DropPlaceholderItem, InputEditCell
 from subsync.synchro import SubFile, RefFile
 from subsync.gui.components.update import updateLocker
 from subsync.gui.components.notifier import DelayedSignalNotifier
 import wx
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class DropExternal(wx.FileDropTarget):
@@ -140,3 +143,59 @@ def selectStreamForCol(item, col):
         return True
     else:
         return False
+
+
+class DropRunning(wx.FileDropTarget):
+    """Never insert placeholders or mutate rows belonging to the worker."""
+    def __init__(self, parent, callback):
+        super().__init__()
+        self.parent = parent
+        self.callback = callback
+
+    def OnDragOver(self, x, y, result):
+        return wx.DragCopy if self.parent.getInputCol(x) is not None else wx.DragNone
+
+    def OnDropFiles(self, x, y, paths):
+        col = self.parent.getInputCol(x)
+        if col is None:
+            return False
+        wx.CallAfter(self.callback, list(paths), col)
+        return True
+
+
+class DropLinkedOutput(wx.TextDropTarget):
+    def __init__(self, parent, source, sourceRow):
+        super().__init__()
+        self.parent, self.source, self.sourceRow = parent, source, sourceRow
+
+    def destination(self, x, y):
+        # Embedded cell windows provide reliable geometry even when AGW
+        # FindItemAtPos fails on GTK. Drop coordinates are client-relative.
+        point = self.parent.ClientToScreen(wx.Point(x, y))
+        for row in range(self.parent.GetItemCount()):
+            cell = self.parent.GetItemWindow(row, 1)
+            if not isinstance(cell, InputEditCell) or not cell.IsShownOnScreen():
+                continue
+            if not cell.GetScreenRect().Contains(point):
+                continue
+            if self.parent is self.source and row <= self.sourceRow:
+                return None
+            return row
+        return None
+
+    def OnDragOver(self, x, y, result):
+        return wx.DragCopy if self.destination(x, y) is not None else wx.DragNone
+
+    def OnDropText(self, x, y, text):
+        row = self.destination(x, y)
+        if row is None or text != "subsync-linked-output":
+            logger.info("Linked output drop rejected at (%s, %s)", x, y)
+            return False
+        from subsync.synchro.input import LinkedRef
+        sub, ref, out = [self.source.GetItemWindow(self.sourceRow, c).item for c in range(3)]
+        if not sub or not ref or not out:
+            return False
+        self.parent.replaceItem(row, 1, LinkedRef(sub, ref, out))
+        self.parent.updateOutputs()
+        logger.info("Linked output row %s to reference row %s", self.sourceRow + 1, row + 1)
+        return True

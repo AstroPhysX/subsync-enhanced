@@ -1,6 +1,7 @@
 from .cell import BaseCell
 from subsync.gui.openwin import OpenWin
 from subsync.synchro import InputFile
+from subsync.synchro.input import LinkedRef
 import wx
 import os
 
@@ -19,15 +20,18 @@ class InputSyncCell(BaseCell):
         if item is not self.item or force:
             self.item = item
 
-            if isinstance(item, InputFile):
+            if isinstance(item, LinkedRef):
+                self.m_textName.SetLabel(os.path.basename(item.path))
+                self.m_textDetails.SetLabel(_("Linked output — language: ") + (item.lang or _("auto")))
+            elif isinstance(item, InputFile):
                 s = item.stream()
                 desc = [ '{} {}: {}'.format(_('stream'), s.no+1, s.type.split('/')[0]) ]
 
                 if item.lang:
                     lang = item.lang
                 else:
-                    lang = _('auto')
-                    if s.lang:
+                    lang = _('Select language') if s.type == 'audio' else _('auto')
+                    if s.lang and s.type != 'audio':
                         lang = '{} ({})'.format(lang, s.lang)
                 desc.append('{}: {}'.format(_('language'), lang))
 
@@ -71,7 +75,7 @@ class InputEditCell(InputSyncCell):
 
     def update(self, lang=False, enc=False, channels=False):
         updated = 0
-        if self.isFile():
+        if self.isFile() and not isinstance(self.item, LinkedRef):
             if lang is not False:
                 updated += self.item.lang != lang
                 self.item.lang = lang
@@ -91,7 +95,10 @@ class InputEditCell(InputSyncCell):
             self.drawIcon(self.item)
 
     def onMouseMove(self, event):
-        if self.visible is not None and event.Dragging() and event.LeftIsDown():
+        from .outputcell import OutputDragMixin
+        if OutputDragMixin.activeDrag is not None:
+            return
+        if self.isFile() and event.Dragging() and event.LeftIsDown():
             self.parent.dragSelection(self)
             # no skip here since source window could be deleted and it would crash
         else:
@@ -104,6 +111,8 @@ class InputEditCell(InputSyncCell):
             event.Skip()
 
     def showPropsWin(self):
+        if isinstance(self.item, LinkedRef):
+            return
         self.parent.clearSelection(exclude=[ self ])
         self.parent.setPickedCell(self)
         self.select()
