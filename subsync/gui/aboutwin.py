@@ -1,12 +1,28 @@
+from subsync import img
 import subsync.gui.layout.aboutwin
 import wx
 import wx.lib.dialogs
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class AboutWin(subsync.gui.layout.aboutwin.AboutWin):
     def __init__(self, parent):
         super().__init__(parent)
-        self.m_bitmapLogo.SetBitmap(wx.ArtProvider.GetBitmap('logo', wx.ART_OTHER))
+        bitmap = img.getBitmap('logo')
+        if bitmap.IsOk():
+            # StaticBitmap was initially laid out with a null bitmap.
+            # Explicitly reserve the decoded image size before fitting again.
+            self.m_bitmapLogo.SetBitmap(bitmap)
+            self.m_bitmapLogo.SetMinSize(bitmap.GetSize())
+            self.m_bitmapLogo.InvalidateBestSize()
+            self.m_panelMain.InvalidateBestSize()
+            self.m_panelMain.Layout()
+            logger.info('About logo loaded: %s (%sx%s)',
+                        img.getBitmapPath('logo'), bitmap.GetWidth(), bitmap.GetHeight())
+        else:
+            logger.warning('About logo bitmap invalid: %s', img.getBitmapPath('logo'))
 
         try:
             from subsync.version import version

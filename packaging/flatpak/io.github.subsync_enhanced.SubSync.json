@@ -1,0 +1,107 @@
+{
+  "app-id": "io.github.subsync_enhanced.SubSync",
+  "runtime": "org.gnome.Platform",
+  "runtime-version": "51",
+  "sdk": "org.gnome.Sdk",
+  "command": "subsync-enhanced",
+  "finish-args": [
+    "--share=network",
+    "--share=ipc",
+    "--socket=wayland",
+    "--socket=fallback-x11",
+    "--filesystem=host"
+  ],
+  "modules": [
+    {
+      "name": "ffmpeg-legacy",
+      "buildsystem": "simple",
+      "build-commands": [
+        "./configure --prefix=/app --libdir=/app/lib --enable-shared --disable-static --disable-programs --disable-doc --disable-debug --disable-x86asm --disable-inline-asm --disable-autodetect --enable-pic",
+        "make -j${FLATPAK_BUILDER_N_JOBS:-4}",
+        "make install"
+      ],
+      "sources": [
+        {
+          "type": "git",
+          "url": "https://github.com/FFmpeg/FFmpeg.git",
+          "tag": "n4.4.4"
+        }
+      ]
+    },
+    {
+      "name": "sphinxbase",
+      "buildsystem": "autotools",
+      "config-opts": [
+        "--without-python",
+        "--disable-static"
+      ],
+      "sources": [
+        {
+          "type": "archive",
+          "url": "https://deb.debian.org/debian/pool/main/s/sphinxbase/sphinxbase_0.8+5prealpha+1.orig.tar.gz",
+          "sha256": "f72bdb59e50b558bed47cc2105777200d2b246a0f328e913de16a9b22f9a246f"
+        }
+      ]
+    },
+    {
+      "name": "pocketsphinx",
+      "buildsystem": "autotools",
+      "config-opts": [
+        "--without-python",
+        "--disable-static"
+      ],
+      "sources": [
+        {
+          "type": "archive",
+          "url": "https://archive.ubuntu.com/ubuntu/pool/universe/p/pocketsphinx/pocketsphinx_0.8.0+real5prealpha+1.orig.tar.gz",
+          "sha256": "ef5bb5547e2712bdf571f256490ef42a47962033892efd9d7df8eed7fe573ed9"
+        }
+      ]
+    },
+    {
+      "name": "subsync-python-dependencies",
+      "buildsystem": "simple",
+      "build-options": {
+        "build-args": [
+          "--share=network"
+        ],
+        "env": {
+          "PYTHONPATH": "/app/lib/subsync-python",
+          "PIP_DISABLE_PIP_VERSION_CHECK": "1"
+        }
+      },
+      "build-commands": [
+        "python3 -m pip install --no-cache-dir --target=/app/lib/subsync-python setuptools wheel 'pybind11>=2.13.6,<4' 'pysubs2==1.6.1' cryptography PyYAML requests certifi 'wxPython>=4.2.2,<4.3'"
+      ]
+    },
+    {
+      "name": "subsync-enhanced",
+      "buildsystem": "simple",
+      "build-options": {
+        "env": {
+          "PYTHONPATH": "/app/lib/subsync-python",
+          "PIP_DISABLE_PIP_VERSION_CHECK": "1"
+        }
+      },
+      "build-commands": [
+        "cp subsync/config.py.template subsync/config.py",
+        "printf 'version = \"0.1.0\"\\nversion_short = \"0.1.0\"\\n' > subsync/version.py",
+        "python3 setup.py build_ext --inplace -j ${FLATPAK_BUILDER_N_JOBS:-4}",
+        "mkdir -p /app/lib/subsync-python /app/bin",
+        "cp -a subsync /app/lib/subsync-python/",
+        "cp gizmo*.so /app/lib/subsync-python/",
+        "install -m755 packaging/flatpak/subsync-enhanced /app/bin/subsync-enhanced",
+        "install -Dm644 packaging/flatpak/io.github.subsync_enhanced.SubSync.desktop /app/share/applications/io.github.subsync_enhanced.SubSync.desktop",
+        "install -Dm644 subsync/img/icon.png /app/share/icons/hicolor/128x128/apps/io.github.subsync_enhanced.SubSync.png",
+        "install -Dm644 packaging/flatpak/io.github.subsync_enhanced.SubSync.metainfo.xml /app/share/metainfo/io.github.subsync_enhanced.SubSync.metainfo.xml",
+        "cd /tmp && python3 -c 'import gizmo, wx, subsync; print(subsync.version(), wx.version())'"
+      ],
+      "sources": [
+        {
+          "type": "dir",
+          "path": "../../build/flatpak-source"
+        }
+      ]
+    }
+  ]
+}

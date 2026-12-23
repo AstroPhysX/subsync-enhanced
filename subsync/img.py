@@ -1,27 +1,35 @@
 import wx
 import os
+import sys
 from subsync import config
 import logging
 logger = logging.getLogger(__name__)
 
 
 def getBitmapPath(name):
-    path = os.path.join(config.imgdir, name + '.png')
-    if os.path.isfile(path):
-        return path
+    roots = [config.imgdir]
+    if getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS'):
+        roots.insert(0, os.path.join(sys._MEIPASS, 'img'))
+    for root in roots:
+        path = os.path.join(root, name + '.png')
+        if os.path.isfile(path):
+            return path
 
     logger.warning('cannot load image %s from %s', name, path)
 
 
 def getBitmap(name):
     path = getBitmapPath(name)
-    return wx.Bitmap(path)
+    return wx.Bitmap(path, wx.BITMAP_TYPE_PNG) if path else wx.NullBitmap
 
 
 def setWinIcon(win, id='icon', client=wx.ART_OTHER):
     try:
-        icon = wx.Icon(wx.ArtProvider.GetBitmap(id, client))
-        win.SetIcon(icon)
+        bitmap = getBitmap(id)
+        if bitmap.IsOk():
+            icon = wx.Icon()
+            icon.CopyFromBitmap(bitmap)
+            win.SetIcon(icon)
     except Exception as e:
         logger.warning('cannot set icon, %r', e)
 

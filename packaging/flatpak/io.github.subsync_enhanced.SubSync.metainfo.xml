@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.subsync_enhanced.SubSync</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <name>SubSync Enhanced</name>
+  <summary>Automatically synchronize movie subtitles</summary>
+  <description>
+    <p>Align existing subtitles to the audio of a movie or to another subtitle track. SubSync Enhanced corrects timing offsets and playback-rate differences and builds on the original SubSync application by Michał Szymaniak.</p>
+    <p>Manage multiple synchronization jobs in a batch, monitor live alignment statistics, and link saved output subtitles to subsequent jobs.</p>
+    <ul>
+      <li>Audio-to-subtitle and subtitle-to-subtitle synchronization</li>
+      <li>Drag-and-drop batch queue with linked references</li>
+      <li>Live correlation, matching points and timing adjustment information</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.subsync_enhanced.SubSync.desktop</launchable>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Video</category>
+  </categories>
+  <provides>
+    <binary>subsync-enhanced</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" type="development" date="2026-12-23"/>
+  </releases>
+</component>

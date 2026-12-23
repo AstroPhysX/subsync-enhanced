@@ -61,6 +61,9 @@ def gui(sync=None, fromFile=None, batch=False, options={}, **args):
 
     try:
         app = wx.App()
+        if sys.platform == "linux" and getattr(sys, "frozen", False):
+            app.SetAppName("subsync-enhanced")
+            app.SetClassName("subsync-enhanced")
         _init(options)
         tasks = _loadTasks(sync, fromFile)
 

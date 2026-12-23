@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=SubSync Enhanced
+Comment=Synchronize movie subtitles
+Exec=subsync-enhanced
+Icon=subsync-enhanced
+Terminal=false
+Categories=AudioVideo;Video;
+StartupWMClass=subsync-enhanced
