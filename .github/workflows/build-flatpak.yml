@@ -1,0 +1,94 @@
+name: Build Linux Flatpak
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Test build version (X.Y.Z)'
+        required: true
+        default: '0.1.0'
+        type: string
+  workflow_call:
+    inputs:
+      version:
+        description: 'Release version (X.Y.Z), validated by the caller'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  flatpak:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      REQUESTED_VERSION: ${{ inputs.version }}
+      APP_ID: io.github.subsync_enhanced.SubSync
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate version and run packaging tests
+        run: |
+          version=$(python3 packaging/release_version.py resolve "$REQUESTED_VERSION")
+          echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
+          python3 -m unittest discover -s packaging -p 'test_*.py'
+
+      - name: Prepare hosted runner
+        run: |
+          # The disposable runner does not need Android, .NET or Haskell SDKs.
+          # Free space for GNOME and the wxPython source build.
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak dbus-x11
+          # Ubuntu 24.04 may restrict bubblewrap's user namespaces. This
+          # changes only the temporary GitHub-hosted virtual machine.
+          if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          flatpak --version
+          df -h "$GITHUB_WORKSPACE" "$HOME"
+
+      - name: Install Flatpak Builder and GNOME 51 runtime
+        run: |
+          dbus-run-session -- bash -euo pipefail -c '
+            flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+            flatpak install --user --noninteractive -y flathub org.flatpak.Builder org.gnome.Platform//51 org.gnome.Sdk//51
+            flatpak run org.flatpak.Builder --version
+            flatpak list --user --runtime --columns=application,branch,size
+          '
+          df -h "$GITHUB_WORKSPACE" "$HOME"
+
+      - name: Build Flatpak using existing packaging script
+        run: |
+          dbus-run-session -- bash packaging/build-flatpak.sh "$RELEASE_VERSION"
+
+      - name: Verify bundle and installed application version
+        run: |
+          bundle="$GITHUB_WORKSPACE/dist/SubSync-Enhanced-$RELEASE_VERSION-linux-x86_64.flatpak"
+          test -s "$bundle"
+          dbus-run-session -- bash -euo pipefail -c '
+            flatpak install --user --noninteractive -y "$1"
+            flatpak info --user "$APP_ID"
+            flatpak run --user "$APP_ID" --version | grep -Fx "subsync version $RELEASE_VERSION on linux"
+          ' bash "$bundle"
+          cd "$GITHUB_WORKSPACE/dist"
+          sha256sum "${bundle##*/}" > "${bundle##*/}.sha256"
+
+      - name: Upload test artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: flatpak-${{ env.RELEASE_VERSION }}-linux-x86_64
+          path: |
+            dist/SubSync-Enhanced-${{ env.RELEASE_VERSION }}-linux-x86_64.flatpak
+            dist/SubSync-Enhanced-${{ env.RELEASE_VERSION }}-linux-x86_64.flatpak.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
