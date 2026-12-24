@@ -1,0 +1,124 @@
+name: Build all platforms and prepare release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Test build version (X.Y.Z; no release is created)'
+        required: true
+        default: '0.1.0'
+        type: string
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: multiplatform-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve and validate version
+        id: resolve
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" == v* ]]
+            version=$(python3 packaging/release_version.py resolve "${GITHUB_REF_NAME#v}")
+          else
+            version=$(python3 packaging/release_version.py resolve "$REQUESTED_VERSION")
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  appimage:
+    needs: version
+    uses: ./.github/workflows/build-appimage.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
+  flatpak:
+    needs: version
+    uses: ./.github/workflows/build-flatpak.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
+  windows:
+    needs: version
+    uses: ./.github/workflows/build-windows.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
+  verify:
+    needs: [version, appimage, flatpak, windows]
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: appimage-${{ env.VERSION }}-linux-x86_64
+          path: incoming/appimage
+      - uses: actions/download-artifact@v4
+        with:
+          name: flatpak-${{ env.VERSION }}-linux-x86_64
+          path: incoming/flatpak
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-${{ env.VERSION }}-x86_64
+          path: incoming/windows
+      - name: Verify package checksums and assemble release assets
+        run: python3 packaging/collect_release.py "$VERSION" incoming release-assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-${{ env.VERSION }}
+          path: release-assets/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  draft-release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [version, verify]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets-${{ env.VERSION }}
+          path: release-assets
+      - name: Verify assets and create draft release
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" == "v$VERSION" ]]
+          cd release-assets
+          sha256sum --strict --check SHA256SUMS.txt
+          # Never replace assets on an existing release, draft or published.
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Release already exists. Review it in GitHub Releases before retrying.' >&2
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "SubSync Enhanced v$VERSION" --generate-notes \
+            SubSync-Enhanced-*.AppImage SubSync-Enhanced-*.flatpak \
+            SubSync-Enhanced-*.msi SubSync-Enhanced-*-portable.exe SHA256SUMS.txt
