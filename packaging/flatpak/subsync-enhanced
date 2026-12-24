@@ -1,3 +1,5 @@
 #!/bin/sh
 export PYTHONPATH=/app/lib/subsync-python
-exec python3 -m subsync "$@"
+# Do not import a source checkout (or other Python files) from the working directory.
+# Keep the working directory for relative movie and subtitle paths.
+exec python3 -P -m subsync "$@"
