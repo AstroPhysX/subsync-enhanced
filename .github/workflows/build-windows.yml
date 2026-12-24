@@ -1,0 +1,160 @@
+name: Build Windows x64
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Test build version (X.Y.Z)'
+        required: true
+        default: '0.1.0'
+        type: string
+  workflow_call:
+    inputs:
+      version:
+        description: 'Release version (X.Y.Z), validated by the caller'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      REQUESTED_VERSION: ${{ inputs.version }}
+      # WiX 5 targets an older .NET runtime; allow the installed newer runtime.
+      DOTNET_ROLL_FORWARD: Major
+    steps:
+      - name: Preserve source line endings
+        run: git config --global core.autocrlf false
+
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Windows Python x64
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+
+      - name: Validate version and run packaging tests
+        run: |
+          $version = python packaging/release_version.py resolve "$env:REQUESTED_VERSION"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "RELEASE_VERSION=$version" >> $env:GITHUB_ENV
+          "FFMPEG_DIR=$env:RUNNER_TEMP/subsync-native-sdk/ffmpeg" >> $env:GITHUB_ENV
+          "SPHINXBASE_DIR=$env:RUNNER_TEMP/subsync-native-sdk/sphinxbase" >> $env:GITHUB_ENV
+          "POCKETSPHINX_DIR=$env:RUNNER_TEMP/subsync-native-sdk/pocketsphinx" >> $env:GITHUB_ENV
+          python -m unittest discover -s packaging -p 'test_*.py'
+
+      - name: Restore FFmpeg native SDK
+        id: ffmpeg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.FFMPEG_DIR }}
+          key: windows-2022-x64-msvc-ffmpeg-${{ hashFiles('packaging/windows/build-ffmpeg.sh') }}
+
+      - name: Restore speech recognition SDKs
+        id: sphinx-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ env.SPHINXBASE_DIR }}
+            ${{ env.POCKETSPHINX_DIR }}
+          key: windows-2022-x64-msvc-sphinx-${{ hashFiles('packaging/windows/build-sphinx.ps1') }}
+
+      - name: Set up MSVC x64 environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Set up MSYS2 for FFmpeg build tools
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MSYS
+          path-type: inherit
+          update: true
+          install: git make diffutils perl
+
+      - name: Build FFmpeg 4.4.4 with MSVC
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        shell: msys2 {0}
+        run: bash packaging/windows/build-ffmpeg.sh
+
+      - name: Save completed FFmpeg SDK
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.FFMPEG_DIR }}
+          key: ${{ steps.ffmpeg-cache.outputs.cache-primary-key }}
+
+      - name: Build SphinxBase and PocketSphinx x64
+        if: steps.sphinx-cache.outputs.cache-hit != 'true'
+        run: |
+          & packaging/windows/build-sphinx.ps1
+
+      - name: Save completed speech recognition SDKs
+        if: steps.sphinx-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ env.SPHINXBASE_DIR }}
+            ${{ env.POCKETSPHINX_DIR }}
+          key: ${{ steps.sphinx-cache.outputs.cache-primary-key }}
+
+      - name: Verify native headers, import libraries and DLLs
+        run: |
+          python -c "import os, sys; sys.path.insert(0, 'packaging/windows'); import build; print(*build.collect_dlls(build.native_paths(os.environ)), sep='\n')"
+
+      - name: Install Windows Python dependencies
+        run: |
+          python -m pip install --only-binary=:all: -r packaging/windows/requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip freeze
+
+      - name: Install WiX 5 and installer UI extension
+        run: |
+          $toolDir = Join-Path $env:RUNNER_TEMP 'subsync-wix'
+          dotnet tool install wix --version 5.0.2 --tool-path $toolDir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$toolDir/wix.exe" extension add -g WixToolset.UI.wixext/5.0.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $toolDir >> $env:GITHUB_PATH
+
+      - name: Build Windows executables and MSI
+        run: python packaging/windows/build.py "$env:RELEASE_VERSION"
+
+      - name: Verify outputs and generate checksums
+        run: |
+          $stem = "SubSync-Enhanced-$env:RELEASE_VERSION-windows-x86_64"
+          foreach ($name in @("$stem.msi", "$stem-portable.exe")) {
+            $file = Get-Item "dist/$name" -ErrorAction Stop
+            if ($file.Length -eq 0) { throw "Empty output: $name" }
+            if ($name.EndsWith('.exe') -and $file.VersionInfo.ProductVersion -ne $env:RELEASE_VERSION) {
+              throw "Incorrect embedded portable version: $($file.VersionInfo.ProductVersion)"
+            }
+            $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $name" | Set-Content "dist/$name.sha256" -Encoding ascii
+          }
+
+      - name: Upload test artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ env.RELEASE_VERSION }}-x86_64
+          path: |
+            dist/SubSync-Enhanced-${{ env.RELEASE_VERSION }}-windows-x86_64.msi
+            dist/SubSync-Enhanced-${{ env.RELEASE_VERSION }}-windows-x86_64.msi.sha256
+            dist/SubSync-Enhanced-${{ env.RELEASE_VERSION }}-windows-x86_64-portable.exe
+            dist/SubSync-Enhanced-${{ env.RELEASE_VERSION }}-windows-x86_64-portable.exe.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
