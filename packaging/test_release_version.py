@@ -1,3 +1,8 @@
+import json
+import os
+import shlex
+import subprocess
+import sys
 import tempfile
 from pathlib import Path
 import unittest
@@ -43,6 +48,32 @@ class ReleaseVersionTests(unittest.TestCase):
             self.assertEqual(release.get('version'), '1.2.3')
             self.assertEqual(release.get('type'), 'development')
             self.assertRegex(release.get('date'), r'^\d{4}-\d{2}-\d{2}$')
+
+
+    def test_flatpak_version_check_with_module_shadowing(self):
+        manifest = Path(__file__).parent / 'flatpak' / (rv.APP_ID + '.json')
+        modules = json.loads(manifest.read_text())['modules']
+        commands = next(m['build-commands'] for m in modules if m['name'] == 'subsync-enhanced')
+        command = next(c for c in commands if c.startswith('expected='))
+        argv = shlex.split(command)
+        code = argv[argv.index('-c') + 1]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'subsync').mkdir()
+            (root / 'outside').mkdir()
+            (root / 'subsync/__init__.py').write_text(
+                'def version():\n    from .version import version, version_short\n'
+                '    return version_short, version\n')
+            (root / 'subsync/version.py').write_text('version = version_short = "1.2.3"\n')
+            (root / 'gizmo.py').touch()
+            (root / 'wx.py').write_text('def version(): return "test"\n')
+            env = dict(os.environ, PYTHONPATH=str(root))
+            for value, succeeds in [('1.2.3', True), ('1.2.4', False)]:
+                with self.subTest(value=value):
+                    result = subprocess.run([sys.executable, '-c', code, value],
+                                            cwd=root / 'outside', env=env,
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode == 0, succeeds, result.stderr)
 
 
 if __name__ == '__main__':

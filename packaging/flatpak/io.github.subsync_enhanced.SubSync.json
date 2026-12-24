@@ -93,7 +93,7 @@
         "install -Dm644 packaging/flatpak/io.github.subsync_enhanced.SubSync.desktop /app/share/applications/io.github.subsync_enhanced.SubSync.desktop",
         "install -Dm644 subsync/img/icon.png /app/share/icons/hicolor/128x128/apps/io.github.subsync_enhanced.SubSync.png",
         "install -Dm644 packaging/flatpak/io.github.subsync_enhanced.SubSync.metainfo.xml /app/share/metainfo/io.github.subsync_enhanced.SubSync.metainfo.xml",
-        "expected=$(cat packaging/release-version.txt); cd /tmp && python3 -c 'import sys, gizmo, wx, subsync; assert subsync.version() == (sys.argv[1],) * 2; print(subsync.version(), wx.version())' \"$expected\""
+        "expected=$(cat packaging/release-version.txt); cd /tmp && python3 -c 'import sys, gizmo, wx; from subsync.version import version, version_short; actual = (version_short, version); assert actual == (sys.argv[1],) * 2, actual; print(actual, wx.version())' \"$expected\""
       ],
       "sources": [
         {
