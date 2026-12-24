@@ -2,6 +2,8 @@
 #include "general/thread.h"
 #include "general/scope.h"
 #include "general/exception.h"
+#include "general/logger.h"
+#include <chrono>
 #include <sstream>
 #include <iomanip>
 #include <cmath>
@@ -63,10 +65,17 @@ void Correlator::run(const string threadName)
 		renameThread(threadName);
 
 	Word word;
+	double queueSeconds = 0.0, matchSeconds = 0.0, fitSeconds = 0.0, callbackSeconds = 0.0;
+	size_t fitCount = 0, wordCount = 0;
+	const auto elapsed = [](chrono::steady_clock::time_point begin) {
+		return chrono::duration<double>(chrono::steady_clock::now() - begin).count();
+	};
 
 	while (m_state == State::running || m_state == State::finishing)
 	{
+		const auto queueBegin = chrono::steady_clock::now();
 		WordId id = m_queue.pop(word);
+		queueSeconds += elapsed(queueBegin);
 		if (id == WordId::NONE)
 		{
 			if (m_state == State::running)
@@ -76,6 +85,8 @@ void Correlator::run(const string threadName)
 		}
 
 		m_wordsNo++;
+		++wordCount;
+		const auto matchBegin = chrono::steady_clock::now();
 		bool newBestLine = false;
 
 		if (id == WordId::SUB)
@@ -85,16 +96,24 @@ void Correlator::run(const string threadName)
 		else if (id == WordId::BUCKET)
 			m_sync.addSubtitle(word.time, word.time+word.duration);
 
+		matchSeconds += elapsed(matchBegin);
 		if (newBestLine)
 		{
+			++fitCount;
+			const auto fitBegin = chrono::steady_clock::now();
 			CorrelationStats stats = m_sync.correlate();
+			fitSeconds += elapsed(fitBegin);
 			if (m_statsCb && (stats.correlated || !bestStats.correlated))
 			{
 				bestStats = stats;
+				const auto callbackBegin = chrono::steady_clock::now();
 				m_statsCb(stats);
+				callbackSeconds += elapsed(callbackBegin);
 			}
 		}
 	}
+	logger::info("cleanup", "correlator summary: words %zu, fits %zu, queue %.3fs, matching/line search %.3fs, fitting %.3fs, callbacks %.3fs",
+			wordCount, fitCount, queueSeconds, matchSeconds, fitSeconds, callbackSeconds);
 }
 
 void Correlator::wait()

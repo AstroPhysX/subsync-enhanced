@@ -8,12 +8,30 @@ on:
         required: true
         default: '0.1.0'
         type: string
+      architecture:
+        description: 'Build both or retry one native architecture'
+        type: choice
+        options: [both, arm64, x86_64]
+        default: both
+        required: true
+      image:
+        description: 'Hosted macOS image (26 is an untested fallback)'
+        type: choice
+        options: ['15', '26']
+        default: '15'
+        required: true
   workflow_call:
     inputs:
       version:
         description: 'Release version (X.Y.Z), validated by the caller'
         required: true
         type: string
+      architecture:
+        type: string
+        default: both
+      image:
+        type: string
+        default: '15'
 
 permissions:
   contents: read
@@ -23,14 +41,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-15
-            arch: arm64
-            python_arch: arm64
-          - runner: macos-15-intel
-            arch: x86_64
-            python_arch: x64
-    runs-on: ${{ matrix.runner }}
+        arch: ${{ fromJSON(inputs.architecture == 'arm64' && '["arm64"]' || inputs.architecture == 'x86_64' && '["x86_64"]' || '["arm64","x86_64"]') }}
+    runs-on: ${{ format('macos-{0}{1}', inputs.image, matrix.arch == 'x86_64' && '-intel' || '') }}
     timeout-minutes: 120
     defaults:
       run:
@@ -47,7 +59,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-          architecture: ${{ matrix.python_arch }}
+          architecture: ${{ matrix.arch == 'arm64' && 'arm64' || 'x64' }}
       - name: Verify native architecture and resolve release version
         run: |
           test "$(uname -m)" = '${{ matrix.arch }}'
@@ -62,7 +74,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.MAC_NATIVE_PREFIX }}
-          key: macos-15-${{ matrix.arch }}-target14-native-${{ hashFiles('packaging/macos/build-native.sh') }}
+          key: macos-${{ inputs.image }}-${{ matrix.arch }}-target14-native-${{ hashFiles('packaging/macos/build-native.sh') }}
       - name: Compile FFmpeg and speech recognition libraries
         if: steps.native-cache.outputs.cache-hit != 'true'
         run: bash packaging/macos/build-native.sh

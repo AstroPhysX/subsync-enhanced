@@ -4,6 +4,7 @@
 #include "avout.h"
 #include "text/words.h"
 #include <pocketsphinx.h>
+#include <atomic>
 #include <string>
 
 
@@ -20,6 +21,9 @@ class SpeechRecognition : public AVOutput
 
 		virtual void start(const AVStream *stream);
 		virtual void stop();
+
+		// Only for a task whose result is no longer accepting recognition words.
+		void discardPendingWords();
 
 		void setParam(const std::string &key, const std::string &val);
 
@@ -41,6 +45,7 @@ class SpeechRecognition : public AVOutput
 		cmd_ln_t *m_config;
 
 		bool m_utteranceStarted;
+		std::atomic<bool> m_discardPendingWords;
 
 		double m_framePeriod;
 		double m_deltaTime;

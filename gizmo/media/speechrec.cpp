@@ -1,6 +1,8 @@
 #include "speechrec.h"
 #include "text/utf8.h"
 #include "general/exception.h"
+#include "general/logger.h"
+#include <chrono>
 #include <cstring>
 #include <cstdint>
 
@@ -11,6 +13,7 @@ SpeechRecognition::SpeechRecognition() :
 	m_ps(NULL),
 	m_config(NULL),
 	m_utteranceStarted(false),
+	m_discardPendingWords(false),
 	m_framePeriod(0.0),
 	m_deltaTime(-1.0),
 	m_timeBase(0.0),
@@ -26,6 +29,12 @@ SpeechRecognition::SpeechRecognition() :
 SpeechRecognition::~SpeechRecognition()
 {
 	cmd_ln_free_r(m_config);
+}
+
+void SpeechRecognition::discardPendingWords()
+{
+	// Called by the controller; only the extractor thread touches m_ps.
+	m_discardPendingWords.store(true);
 }
 
 void SpeechRecognition::setParam(const string &key, const string &val)
@@ -108,18 +117,26 @@ void SpeechRecognition::stop()
 {
 	if (m_ps)
 	{
+		const auto begin = chrono::steady_clock::now();
 		if (ps_end_utt(m_ps))
 			throw EXCEPTION("can't stop speech recognition")
 				.module("SpeechRecognition", "ps_end_utt");
+		const auto ended = chrono::steady_clock::now();
 
 		if (m_utteranceStarted)
 		{
 			parseUtterance();
 			m_utteranceStarted = false;
 		}
+		const auto parsed = chrono::steady_clock::now();
 
 		ps_free(m_ps);
 		m_ps = NULL;
+		const auto freed = chrono::steady_clock::now();
+		logger::debug("cleanup", "speech stop: end utterance %.3fs, parse %.3fs, free %.3fs",
+				chrono::duration<double>(ended - begin).count(),
+				chrono::duration<double>(parsed - ended).count(),
+				chrono::duration<double>(freed - parsed).count());
 	}
 }
 
@@ -131,7 +148,13 @@ void SpeechRecognition::feed(const AVFrame *frame)
 	const int16 *data = (const int16*) frame->data[0];
 	size_t size = frame->nb_samples;
 
+	const auto processBegin = chrono::steady_clock::now();
 	int no = ps_process_raw(m_ps, data, size, FALSE, FALSE);
+	const double processSeconds = chrono::duration<double>(
+			chrono::steady_clock::now() - processBegin).count();
+	if (processSeconds >= 0.5)
+		logger::debug("cleanup", "speech feed: slow ps_process_raw %.3fs (%zu samples)",
+				processSeconds, size);
 	if (no < 0)
 		throw EXCEPTION("speech recognition error")
 			.module("SpeechRecognition", "ps_process_raw");
@@ -143,15 +166,25 @@ void SpeechRecognition::feed(const AVFrame *frame)
 	}
 	if (!inSpeech && m_utteranceStarted)
 	{
+		const auto endBegin = chrono::steady_clock::now();
 		if (ps_end_utt(m_ps))
 			throw EXCEPTION("can't end utterance")
 				.module("SpeechRecognition", "ps_end_utt");
+		const auto ended = chrono::steady_clock::now();
 
 		parseUtterance();
+		const auto parsed = chrono::steady_clock::now();
 
 		if (ps_start_utt(m_ps))
 			throw EXCEPTION("can't start utterance")
 				.module("SpeechRecognition", "ps_start_utt");
+		const auto started = chrono::steady_clock::now();
+		const double endSeconds = chrono::duration<double>(ended - endBegin).count();
+		const double parseSeconds = chrono::duration<double>(parsed - ended).count();
+		const double startSeconds = chrono::duration<double>(started - parsed).count();
+		if (endSeconds + parseSeconds + startSeconds >= 0.5)
+			logger::debug("cleanup", "speech feed: slow utterance end %.3fs, parse/notify %.3fs, restart %.3fs",
+					endSeconds, parseSeconds, startSeconds);
 
 		m_utteranceStarted = false;
 	}
@@ -186,8 +219,25 @@ void SpeechRecognition::discontinuity()
 
 void SpeechRecognition::parseUtterance()
 {
+	// ps_seg_iter can itself compute a costly lattice/best path. Do not
+	// request it for a task whose result has already been saved.
+	if (m_discardPendingWords.load())
+	{
+		logger::debug("cleanup", "speech cleanup: discarded pending word parsing");
+		return;
+	}
+
 	for (ps_seg_t *it=ps_seg_iter(m_ps); it!=NULL; it=ps_seg_next(it))
 	{
+		// The stop request can also arrive while ps_seg_iter/ps_seg_next or
+		// a listener is running. Free the live iterator on early exit.
+		if (m_discardPendingWords.load())
+		{
+			ps_seg_free(it);
+			logger::debug("cleanup", "speech cleanup: discarded remaining word parsing");
+			return;
+		}
+
 		const char *text = ps_seg_word(it);
 		if (text && text[0] != '<' && text[0] != '[')
 		{
@@ -209,7 +259,8 @@ void SpeechRecognition::parseUtterance()
 			const int pprob = ps_seg_prob(it, NULL, NULL, NULL);
 			const float prob = logmath_exp(ps_get_logmath(m_ps), pprob);
 
-			if (Utf8::size(word) >= m_minLen && prob >= m_minProb)
+			if (Utf8::size(word) >= m_minLen && prob >= m_minProb
+					&& !m_discardPendingWords.load())
 				m_wordsNotifier.notify(Word(word, time + m_deltaTime, 0.0f, prob));
 		}
 	}

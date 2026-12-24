@@ -63,12 +63,6 @@ float Line::getDistance(const Point &point) const
 	return sqrt(getDistanceSqr(point));
 }
 
-float Line::getDistanceSqr(const Point &point) const
-{
-	const float t = b + a*point.x - point.y;
-	return (t*t) / (a*a + 1.0f);
-}
-
 Points Line::getPointsInLine(const Points &pts) const
 {
 	Points res;

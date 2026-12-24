@@ -2,6 +2,7 @@
 #include "text/utf8.h"
 #include <string>
 #include <cstdarg>
+#include <utility>
 
 using namespace std;
 
@@ -312,5 +313,29 @@ TEST_CASE("UTF-8")
 					"\xc2\x80" "\xe0\xa0\x80" "\xe2\x82\xa1" "\xc3\xb1" "\xf0\x90\x8c\xbc" "\xe2\x82\xa1"
 					"\xc3\xb1" );
 		}
+	}
+}
+
+TEST_CASE("UTF-8 cached uppercase mapping preserves fallback")
+{
+	// ASCII, cached Latin/Greek/Cyrillic, and uncached Unicode ranges.
+	for (const auto &pair : {std::pair<uint32_t, uint32_t>('A', 'a'),
+		{0x00c9, 0x00e9}, {0x0391, 0x03b1}, {0x041f, 0x043f},
+		{0x0401, 0x0451}, {0xff21, 0xff41}})
+	{
+		const string upper = Utf8::encode(pair.first);
+		const string lower = Utf8::encode(pair.second);
+		Utf8::iterator u(upper), l(lower);
+		REQUIRE(u.toLower() == pair.second);
+		REQUIRE(u.isUpper());
+		REQUIRE(l.toLower() == pair.second);
+		REQUIRE_FALSE(l.isUpper());
+	}
+	for (uint32_t cp : {0x0031u, 0x05d0u, 0x0627u, 0x0c24u, 0x65e5u})
+	{
+		const string s = Utf8::encode(cp);
+		Utf8::iterator it(s);
+		REQUIRE(it.toLower() == cp);
+		REQUIRE_FALSE(it.isUpper());
 	}
 }

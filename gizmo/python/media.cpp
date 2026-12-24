@@ -75,6 +75,7 @@ void initMediaWrapper(py::module &m)
 	py::class_<SpeechRecognition, shared_ptr<SpeechRecognition>>
 		speechRec(m, "SpeechRecognition", audioOut);
 	speechRec.def(py::init<>());
+	speechRec.def("discardPendingWords", &SpeechRecognition::discardPendingWords);
 	speechRec.def("setParam", &SpeechRecognition::setParam);
 	speechRec.def("setMinWordProb", &SpeechRecognition::setMinWordProb);
 	speechRec.def("setMinWordLen", &SpeechRecognition::setMinWordLen);

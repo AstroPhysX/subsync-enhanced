@@ -1,5 +1,6 @@
 #include "utf8.h"
 #include "utf8case.h"
+#include <array>
 
 #define IS1B(cp)    (((cp) & 0x80) == 0x00)
 #define IS2B(cp)    (((cp) & 0xe0) == 0xc0)
@@ -275,7 +276,7 @@ uint32_t lowerToUpper(uint32_t lower, uint32_t defval)
 	return defval;
 }
 
-uint32_t upperToLower(uint32_t upper, uint32_t defval)
+static uint32_t upperToLowerUncached(uint32_t upper, uint32_t defval)
 {
 	if (upper < g_caseGroup1[0].lower && upper < g_caseGroup1[0].upper &&
 		upper < g_caseGroup2[0].lower && upper < g_caseGroup2[0].upper &&
@@ -309,6 +310,26 @@ uint32_t upperToLower(uint32_t upper, uint32_t defval)
 	}
 
 	return defval;
+}
+
+// The old lookup repeatedly scans the Unicode mapping tables on mismatches.
+// Cache its exact answers for the common two-byte UTF-8 range; preserve the
+// caller's fallback value and retain the original lookup for all other codepoints.
+static uint32_t upperToLower(uint32_t upper, uint32_t defval)
+{
+	if (upper < 0x80)
+		return upper >= 'A' && upper <= 'Z' ? upper - 'A' + 'a' : defval;
+	if (upper >= 0x800)
+		return upperToLowerUncached(upper, defval);
+
+	static const auto cache = []() {
+		std::array<uint32_t, 0x800 - 0x80> values{};
+		for (uint32_t cp = 0x80; cp < 0x800; ++cp)
+			values[cp - 0x80] = upperToLowerUncached(cp, Utf8::iterator::invalid);
+		return values;
+	}();
+	const uint32_t mapped = cache[upper - 0x80];
+	return mapped == Utf8::iterator::invalid ? defval : mapped;
 }
 
 string Utf8::reverse(const string &str)

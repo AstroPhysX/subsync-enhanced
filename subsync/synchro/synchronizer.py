@@ -2,6 +2,7 @@ import gizmo
 from subsync import subtitle
 from subsync.synchro import pipeline, dictionary, encdetect, wordsdump, controller
 import threading
+import time
 
 import logging
 logger = logging.getLogger(__name__)
@@ -35,12 +36,23 @@ class Synchronizer(object):
         for p in self.pipelines:
             p.stop()
 
-        for p in self.pipelines:
+        # The controller has already captured/saved the result before destroy.
+        # Do not change normal EOF processing, active recognition, or word dumps.
+        # Signal every worker before joining any of them.
+        if not self.wordsDumpers:
+            for p in self.refPipelines:
+                p.discardPendingWords()
+
+        for i, p in enumerate(self.pipelines):
+            begin = time.monotonic()
             p.destroy()
+            logger.debug('cleanup: pipeline %i destroy %.3fs', i, time.monotonic() - begin)
 
         if self.correlator:
+            begin = time.monotonic()
             self.correlator.wait()
             self.correlator.connectStatsCallback(None)
+            logger.debug('cleanup: correlator wait %.3fs', time.monotonic() - begin)
 
         self.subPipeline = None
         self.refPipelines = []

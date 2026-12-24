@@ -2,6 +2,8 @@
 #include "general/thread.h"
 #include "general/scope.h"
 #include "general/exception.h"
+#include "general/logger.h"
+#include <chrono>
 #include <cfloat>
 
 using namespace std;
@@ -95,7 +97,14 @@ void Extractor::run(string threadName)
 			{
 				while (m_state == State::running)
 				{
-					if (!demux->step() || (demux->getPosition() >= m_endTime))
+					const auto stepBegin = chrono::steady_clock::now();
+					const bool more = demux->step();
+					const double stepSeconds = chrono::duration<double>(
+							chrono::steady_clock::now() - stepBegin).count();
+					if (stepSeconds >= 0.5)
+						logger::debug("cleanup", "%s: slow demux step %.3fs (stop requested=%d)",
+								threadName.c_str(), stepSeconds, int(m_state != State::running));
+					if (!more || (demux->getPosition() >= m_endTime))
 						m_state = State::stopping;
 				}
 			}
@@ -125,12 +134,16 @@ void Extractor::run(string threadName)
 			m_errorCb(EXCEPTION("fatal error").module("extractor"));
 	}
 
+	const auto stopBegin = chrono::steady_clock::now();
+	logger::debug("cleanup", "%s: extraction loop exited; stopping demux", threadName.c_str());
 	try
 	{
 		demux->stop();
 	}
 	catch (...)
 	{ }
+	logger::debug("cleanup", "%s: demux stop %.3fs", threadName.c_str(),
+			chrono::duration<double>(chrono::steady_clock::now() - stopBegin).count());
 
 	m_demux = NULL;
 	m_state = State::idle;

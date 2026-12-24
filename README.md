@@ -6,22 +6,43 @@ SubSync aligns existing subtitles to a movie's audio or another subtitle track. 
 
 ## Download and install
 
-Open the **Releases** section of this repository. Packages are being prepared; use the instructions below when the corresponding release asset is available.
+Download the package for your operating system from [GitHub Releases](https://github.com/AstroPhysX/subsync-enhanced/releases). The first public release targets 64-bit Linux and Windows. macOS builds are in development and are not yet supported release packages.
 
 | Platform | Package | How to use |
 | --- | --- | --- |
-| Linux (x86-64) | AppImage | Make executable and open it. |
-| Linux (x86-64) | Flatpak (planned) | Install the downloaded bundle with Flatpak. |
-| Windows (x64) | Installer EXE (planned) | Run the installer. |
+| Linux (x86-64) | AppImage | Make executable and launch. |
+| Linux (x86-64) | Flatpak | Install the downloaded bundle with Flatpak. |
+| Windows (x64) | MSI installer | Run the installer; launch from the Start menu. |
+| Windows (x64) | Portable EXE | Run from a writable folder; no installer required. |
 
-For an AppImage, right-click the downloaded file, open Properties and allow execution, or run:
+### Linux AppImage
+
+From the directory containing the downloaded file:
 
 ```sh
-chmod +x SubSync-Enhanced-*.AppImage
-./SubSync-Enhanced-*.AppImage
+chmod +x SubSync-Enhanced-0.1.0-linux-x86_64.AppImage
+./SubSync-Enhanced-0.1.0-linux-x86_64.AppImage
 ```
 
-Use these commands in a directory containing only one matching AppImage. No Python development environment is needed for packaged releases. Speech recognition and dictionary assets may need to be downloaded on first use.
+On a host without working FUSE support, the AppImage also supports `--appimage-extract-and-run`.
+
+### Linux Flatpak
+
+Install Flatpak using your distribution's instructions, then configure Flathub if it is not already configured for your user. The bundle uses the GNOME 51 runtime.
+
+```sh
+flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+flatpak install --user ./SubSync-Enhanced-0.1.0-linux-x86_64.flatpak
+flatpak run io.github.subsync_enhanced.SubSync
+```
+
+Use `--reinstall` with `flatpak install` if replacing an earlier local build of the same version. This is a standalone bundle, not a listing on Flathub.
+
+### Windows
+
+Open `SubSync-Enhanced-0.1.0-windows-x86_64.msi` to install the application, or run `SubSync-Enhanced-0.1.0-windows-x86_64-portable.exe` directly. The Windows packages are unsigned and may trigger a SmartScreen warning. Verify the download and do not disable operating system security protections. Initial functional testing used Bottles/Wine on Linux; native Windows GUI testing is still needed.
+
+No Python development environment is needed for packaged releases. Speech recognition and dictionary assets may need to be downloaded on first use. Compare the downloads against the published `SHA256SUMS.txt` (on Linux, run `sha256sum -c SHA256SUMS.txt`; on Windows, use PowerShell `Get-FileHash -Algorithm SHA256 <file>`). A checksum verifies integrity against the published file, not publisher identity.
 
 ## Quick start
 
@@ -44,13 +65,17 @@ Use these commands in a directory containing only one matching AppImage. No Pyth
 
 For example, align subtitle A to a movie, then use the synchronized A as the reference for subtitle B. This allows several subtitle versions to share a common timeline.
 
+## Performance
+
+This release caches existing Unicode lowercase mappings and optimizes repeated candidate-line distance calculations. Once a synchronization has been finalized, audio pipelines discard unneeded recognition word parsing during cleanup, except when word dumps are requested. The original recognition models and matching rules are retained. Speed depends on the media, language, settings and hardware; manually using **Save & Next** is not a comparable full-run benchmark.
+
 ## Compatibility and limitations
 
-Synchronization quality depends on the reference, subtitle content and available language assets. Review results before replacing original files. Linked tasks must reference earlier tasks. The upstream asset service is still used; its availability is outside this fork's control.
+Synchronization quality depends on the reference, subtitle content and available language assets. Review results before replacing original files. Linked tasks must reference earlier tasks. The upstream asset service is still used; its availability is outside this fork's control. Telugu audio recognition is not included in this release. The application uses legacy native multimedia and recognition dependencies; use trusted media and subtitle files. The Flatpak has host filesystem and network access for the batch workflow.
 
 ## Building from source
 
-See [release build instructions](packaging/README.md) for the Linux packaging workflow. The native engine requires compatible FFmpeg, PocketSphinx and SphinxBase development libraries, plus a C++ compiler, Python and wxPython.
+See [release build instructions](packaging/README.md) for build instructions and the release workflow. The native engine requires compatible FFmpeg, PocketSphinx and SphinxBase development libraries, plus a C++ compiler, Python and wxPython.
 
 ## Credits and license
 

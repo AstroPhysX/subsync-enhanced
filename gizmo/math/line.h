@@ -21,7 +21,13 @@ class Line
 
 		double interpolate(const Points &points);
 
-		float getDistanceSqr(const Point &point) const;
+		// Keep the original arithmetic, but let the compiler inline it in the
+		// candidate search and hoist the invariant denominator out of loops.
+		inline float getDistanceSqr(const Point &point) const
+		{
+			const float t = b + a*point.x - point.y;
+			return (t*t) / (a*a + 1.0f);
+		}
 		float getDistance(const Point &point) const;
 
 		Points getPointsInLine(const Points &points) const;

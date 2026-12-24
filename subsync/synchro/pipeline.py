@@ -38,6 +38,10 @@ class BasePipeline(object):
     def stop(self):
         self.extractor.stop()
 
+    def discardPendingWords(self):
+        """Optional cleanup optimization for speech pipelines only."""
+        pass
+
     def isRunning(self):
         return self.extractor.isRunning()
 
@@ -160,6 +164,9 @@ class SpeechPipeline(BasePipeline):
         self.sink.removeWordsListener()
         self.speechRec.removeWordsListener()
         self.resampler.connectFormatChangeCallback(None)
+
+    def discardPendingWords(self):
+        self.speechRec.discardPendingWords()
 
     def onAudioFormatChanged(self, inFormat, outFormat):
         logger.info('input audio format: %s', inFormat)
