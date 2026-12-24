@@ -9,6 +9,8 @@ version_resource = os.environ['SUBSYNC_WINDOWS_VERSION_RESOURCE']
 icon = str(root / 'resources/icon.ico')
 datas = [(str(root / 'LICENSE'), '.'), (str(root / 'subsync/key.pub'), '.'),
          (str(root / 'subsync/img'), 'img'), (str(root / 'subsync/locale'), 'locale')]
+license_dir = Path(os.environ['SUBSYNC_WINDOWS_LICENSE_DIR'])
+datas += [(str(path), 'licenses') for path in sorted(license_dir.glob('*.txt'))]
 binaries = [(str(path), '.') for path in sorted(dll_dir.glob('*.dll'))]
 imports = ['gizmo', 'wx.adv', 'wx.lib.agw.ultimatelistctrl', 'subsync.version']
 

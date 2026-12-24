@@ -85,6 +85,16 @@ jobs:
           update: true
           install: git make diffutils perl
 
+      - name: Install MSVC-compatible subtitle character conversion library
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        run: |
+          $root = $env:VCPKG_INSTALLATION_ROOT
+          if (-not $root) { throw 'VCPKG_INSTALLATION_ROOT is missing' }
+          $install = Join-Path $env:RUNNER_TEMP 'subsync-vcpkg'
+          & "$root/vcpkg.exe" install libiconv:x64-windows --classic "--x-install-root=$install"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "ICONV_DIR=$install/x64-windows" >> $env:GITHUB_ENV
+
       - name: Build FFmpeg 4.4.4 with MSVC
         if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
         shell: msys2 {0}

@@ -23,9 +23,10 @@ elif sys.platform == 'linux':
     assetupd =  None
 
 elif sys.platform == 'darwin':
+    appname = 'subsync-enhanced'
     configdir = os.path.join(os.path.expanduser('~'), 'Library', 'Preferences', appname)
     shareddir = configdir
-    assetupd = 'subsync/mac-x86_64'
+    assetupd = None
 
 else:
     configdir = datadir

@@ -109,6 +109,8 @@ def build(version, exe_only=False):
         'import gizmo, wx, subsync; from subsync import config; '
         'assert config.assetupd is None; '
         'assert subsync.version()[0] == os.environ["SUBSYNC_RELEASE_VERSION"]', env=env)
+    run(sys.executable, ROOT / 'packaging/smoke_subtitle.py', env=env)
+    env['SUBSYNC_WINDOWS_LICENSE_DIR'] = str(Path(env['FFMPEG_DIR']) / 'licenses')
     run(sys.executable, '-m', 'PyInstaller', '--clean', '--noconfirm',
         HERE / 'windows.spec', env=env)
     dist = ROOT / 'dist'

@@ -1,0 +1,11 @@
+# Candidate build environment; pin a fully tested dependency set before release.
+setuptools>=75,<85
+wheel
+pybind11>=2.13.6,<3
+pysubs2==1.6.1
+cryptography
+PyYAML
+requests
+certifi
+wxPython==4.2.5
+PyInstaller>=6.11,<7
