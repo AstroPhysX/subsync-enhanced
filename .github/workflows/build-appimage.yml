@@ -1,0 +1,100 @@
+name: Build Linux AppImage
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Test build version (X.Y.Z)'
+        required: true
+        default: '0.1.0'
+        type: string
+  workflow_call:
+    inputs:
+      version:
+        description: 'Release version (X.Y.Z), validated by the caller'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  appimage:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      REQUESTED_VERSION: ${{ inputs.version }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate version and run packaging tests
+        run: |
+          version=$(/usr/bin/python3 packaging/release_version.py resolve "$REQUESTED_VERSION")
+          echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
+          /usr/bin/python3 -m unittest discover -s packaging -p 'test_*.py'
+
+      - name: Install Ubuntu 22.04 build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config python3-dev python3-venv python3-setuptools \
+            python3-pybind11 python3-wxgtk4.0 python3-pycryptodome \
+            python3-yaml python3-requests python3-certifi python3-cryptography \
+            libavdevice-dev libavformat-dev libavfilter-dev libavcodec-dev \
+            libswresample-dev libswscale-dev libavutil-dev \
+            libpocketsphinx-dev libsphinxbase-dev \
+            ca-certificates curl desktop-file-utils squashfs-tools
+
+      - name: Prepare Python environment
+        run: |
+          /usr/bin/python3 -m venv --system-site-packages "$RUNNER_TEMP/subsync-venv"
+          source "$RUNNER_TEMP/subsync-venv/bin/activate"
+          python -m pip install 'pysubs2==1.6.1' 'pyinstaller>=6,<7'
+          python -c 'import wx, pybind11, pysubs2; print(wx.version(), pybind11.__version__, pysubs2.__version__)'
+          python -m pip freeze
+
+      - name: Download verified AppImage tools
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 --output appimagetool.AppImage \
+            https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          echo 'ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool.AppImage' | sha256sum --check
+          curl --fail --location --retry 3 --output runtime-x86_64 \
+            https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+          echo '2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  runtime-x86_64' | sha256sum --check
+          chmod +x appimagetool.AppImage
+          echo "APPIMAGETOOL=$RUNNER_TEMP/appimagetool.AppImage" >> "$GITHUB_ENV"
+          echo "APPIMAGETOOL_RUNTIME_FILE=$RUNNER_TEMP/runtime-x86_64" >> "$GITHUB_ENV"
+
+      - name: Build AppImage
+        run: |
+          source "$RUNNER_TEMP/subsync-venv/bin/activate"
+          JOBS=$(nproc) bash packaging/build-linux.sh "$RELEASE_VERSION"
+
+      - name: Verify final AppImage without FUSE
+        run: |
+          image="$GITHUB_WORKSPACE/dist/SubSync-Enhanced-$RELEASE_VERSION-linux-x86_64.AppImage"
+          test -s "$image"
+          chmod +x "$image"
+          cd "$RUNNER_TEMP"
+          "$image" --appimage-extract-and-run --version | grep -Fx "subsync version $RELEASE_VERSION on linux"
+          cd "$GITHUB_WORKSPACE/dist"
+          sha256sum "${image##*/}" > "${image##*/}.sha256"
+
+      - name: Upload test artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: appimage-${{ env.RELEASE_VERSION }}-linux-x86_64
+          path: |
+            dist/SubSync-Enhanced-${{ env.RELEASE_VERSION }}-linux-x86_64.AppImage
+            dist/SubSync-Enhanced-${{ env.RELEASE_VERSION }}-linux-x86_64.AppImage.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

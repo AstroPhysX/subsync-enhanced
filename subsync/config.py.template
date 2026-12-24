@@ -11,9 +11,11 @@ else:
 
 
 if sys.platform == 'win32':
+    # Keep the fork independent of the original application's files and updater.
+    appname = 'subsync-enhanced'
     configdir = os.path.join(os.environ['APPDATA'], appname)
-    shareddir = os.path.join(os.environ['ALLUSERSPROFILE'], appname)
-    assetupd  = 'subsync/win-x86_64'
+    shareddir = configdir
+    assetupd = None
 
 elif sys.platform == 'linux':
     configdir = os.path.join(os.path.expanduser('~'), '.config', appname)

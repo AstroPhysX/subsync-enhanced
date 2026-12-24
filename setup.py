@@ -314,9 +314,16 @@ class gen_doc(distutils.cmd.Command):
 
 
 def read_version():
+    release = os.environ.get('SUBSYNC_RELEASE_VERSION')
+    if release is not None:
+        if not re.fullmatch(r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)', release):
+            raise ValueError('SUBSYNC_RELEASE_VERSION must be X.Y.Z')
+        return release, release
     try:
         version_long = subprocess.check_output(['git', 'describe', '--tags']).decode('UTF-8').strip()
-        v = version_long[re.search('\d', version_long).start():].split('-')
+        if re.fullmatch(r'v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)', version_long):
+            return version_long[1:], version_long[1:]
+        v = version_long[re.search(r'\d', version_long).start():].split('-')
         if len(v) > 1:
             version = '{}.{}'.format(v[0], v[1])
         else:
