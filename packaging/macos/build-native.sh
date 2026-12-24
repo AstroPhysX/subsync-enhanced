@@ -18,13 +18,31 @@ cd "$work"
 git clone --depth 1 --branch n4.4.4 https://github.com/FFmpeg/FFmpeg.git ffmpeg
 cd ffmpeg
 test "$(git rev-parse --short=7 HEAD)" = 71fb613
+# Link all three symbols before spending time compiling FFmpeg. Unlike
+# configure's feature probe, these calls cannot be optimized away.
+cat > iconv-link-test.c <<'EOF'
+#include <iconv.h>
+int main(void) {
+    iconv_t cd = iconv_open("UTF-8", "WINDOWS-1252");
+    if (cd == (iconv_t)-1) return 1;
+    iconv(cd, 0, 0, 0, 0);
+    return iconv_close(cd);
+}
+EOF
+# macOS provides libiconv in its system SDK; no Homebrew dependency needed.
+clang "-mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET" iconv-link-test.c -liconv -o iconv-link-test
+./iconv-link-test
+rm -f iconv-link-test.c iconv-link-test
 ./configure --prefix="$prefix" --enable-shared --disable-static \
     --disable-programs --disable-doc --disable-debug --disable-autodetect \
     --disable-x86asm --disable-inline-asm --enable-iconv --cc=clang \
     --extra-cflags="-mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET" \
     --extra-ldflags="-mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET" \
+    --extra-libs=-liconv \
     || { cat ffbuild/config.log; exit 1; }
 grep -Fx '#define CONFIG_ICONV 1' config.h
+# Require the system iconv library in the actual shared-library link flags.
+grep '^EXTRALIBS=' ffbuild/config.mak | grep -E -- '(^|[=[:space:]])-liconv([[:space:]]|$)'
 make -j"$jobs"
 make install
 cp COPYING.LGPLv2.1 "$prefix/licenses/FFmpeg-LGPL-2.1.txt"
